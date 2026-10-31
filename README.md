@@ -42,7 +42,7 @@ vscreen shot --pid PID -o window.png
 vscreen record --window ID -o window.mov --duration 10
 ```
 
-The default display is 1920x1200 points with HiDPI. It touches the main display only at the main display's bottom-right corner, so the pointer seldom moves onto it.
+The default display is 1920x1200 points with HiDPI. It touches the main display only at the main display's bottom-right corner. macOS keeps displays joined, so the pointer can still slip across that corner. The daemon watches mouse moves (listen-only) and puts the pointer back on the nearest real display. `display status` shows `cursorGuard`.
 
 Full reference: [docs/usage.md](docs/usage.md).
 

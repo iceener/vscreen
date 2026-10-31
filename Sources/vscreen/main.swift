@@ -8,7 +8,7 @@ let commandList: [(usage: String, summary: String)] = [
     ("vscreen doctor", "Report permissions, signature, and display state without prompting."),
     ("vscreen permissions request", "Ask macOS for Accessibility and Screen Recording for vscreen. May show system dialogs; run it yourself."),
     ("vscreen display start [--width N] [--height N] [--no-hidpi] [--origin X,Y]",
-     "Create the virtual display in a background daemon. Default 1920x1200 points, HiDPI, touching the main display only at its bottom-right corner."),
+     "Create the virtual display in a background daemon. Default 1920x1200 points, HiDPI, touching the main display only at its bottom-right corner. If the pointer moves onto it, the daemon puts the pointer back on the nearest real display."),
     ("vscreen display status", "Show whether the daemon runs and the display is online, with its frame."),
     ("vscreen display stop", "Stop the daemon and remove the virtual display."),
     ("vscreen window list [--pid P] [--app NAME] [--bundle ID] [--display virtual|main|ID] [--all-layers]",

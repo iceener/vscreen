@@ -205,6 +205,7 @@ func displayStatus() -> JSONObject {
         "displayID": id,
         "hiDPI": state["hiDPI"] as? Bool ?? false,
         "startedAt": state["startedAt"] as? String ?? "",
+        "cursorGuard": state["cursorGuard"] as? Bool ?? false,
         "mainDisplay": rectJSON(CGDisplayBounds(CGMainDisplayID())),
     ]
     if online {
@@ -325,6 +326,8 @@ final class DisplayDaemon {
     private var userDisplay: CGDirectDisplayID = kCGNullDirectDisplay
     private var checkScheduled = false
     private var checking = false
+    /// Listen-only tap on mouse moves; nil when the system refused it.
+    private var cursorTap: CFMachPort?
 
     static var shared: DisplayDaemon?
 
@@ -389,8 +392,11 @@ final class DisplayDaemon {
             throw CLIError("display_became_main",
                            "after placement at \(requested) display \(id) is main or mirrored (main is \(CGMainDisplayID()), Adam's display \(userDisplay))")
         }
+        let cursorGuard = startCursorGuard()
+        logLine("cursor guard \(cursorGuard ? "on" : "off: the system refused the mouse-move tap")")
 
         var state: JSONObject = [
+            "cursorGuard": cursorGuard,
             "pid": Int(getpid()),
             "displayID": Int(id),
             "userDisplayID": Int(userDisplay),
@@ -424,6 +430,46 @@ final class DisplayDaemon {
                 MainActor.assumeIsolated { DisplayDaemon.shared?.scheduleCheck() }
             }
         }, nil)
+    }
+
+    /// macOS keeps displays joined, so Adam's pointer can slip onto the hidden display and vanish.
+    /// A listen-only tap on mouse moves sends it back to the nearest point of his displays.
+    /// Events vscreen posts to one process never move the pointer, so they never trigger this.
+    private func startCursorGuard() -> Bool {
+        let mask = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+            .reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                          eventsOfInterest: mask, callback: { _, type, event, _ in
+            MainActor.assumeIsolated { DisplayDaemon.shared?.cursorMoved(type) }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: nil) else { return false }
+        cursorTap = tap
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        return true
+    }
+
+    private func cursorMoved(_ type: CGEventType) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let cursorTap { CGEvent.tapEnable(tap: cursorTap, enable: true) }
+            return
+        }
+        // The real pointer, not the event: an event posted to one process can carry any location.
+        guard let id = display?.displayID, let cursor = CGEvent(source: nil)?.location,
+              CGDisplayBounds(id).contains(cursor) else { return }
+        let points = onlineDisplays().filter { $0 != id && CGDisplayIsActive($0) != 0 }
+            .map { nearestPoint(in: CGDisplayBounds($0), to: cursor) }
+        guard let nearest = points.min(by: { distance($0, cursor) < distance($1, cursor) }) else { return }
+        CGWarpMouseCursorPosition(nearest)
+        // Without this, the pointer stays frozen for a moment after the warp.
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    private func nearestPoint(in rect: CGRect, to point: CGPoint) -> CGPoint {
+        CGPoint(x: min(max(point.x, rect.minX), rect.maxX - 1), y: min(max(point.y, rect.minY), rect.maxY - 1))
+    }
+
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        hypot(a.x - b.x, a.y - b.y)
     }
 
     /// True when the virtual display mirrors (or is mirrored) or is the main display.
@@ -509,5 +555,7 @@ func runDisplayDaemon(_ arguments: [String]) -> Never {
         writeDaemonFailure(CLIError("daemon_failed", "\(error)"))
         exit(2)
     }
+    // The main run loop serves the cursor tap as well as the main queue (signals, watchdog).
+    CFRunLoopRun()
     dispatchMain()
 }
