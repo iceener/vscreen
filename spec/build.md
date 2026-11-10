@@ -4,7 +4,7 @@
 
 ## Owner choices
 
-- **Models (Adam, 2026-11-10):** every Limen/T3 coordinator and worker uses engine `pi`, model `pi-claude/claude-fable-5-2`, thinking `high`. Use `xhigh` only when Adam asks. Never spawn OMP (`--engine omp` / `LIMEN_ENGINE=omp`). No model fallback: on quota or model failure, preserve work and ask. Never Cursor cloud agents.
+- **Models (Adam, 2026-11-10 07:08):** every Limen/T3 coordinator and worker uses engine `pi`, model `pi-claude/claude-opus-5-5`, thinking `high`. Use Fable 5.2 (`pi-claude/claude-fable-5-2`) only for architectural design, the most important checks, or when Adam explicitly asks. Use `xhigh` only when Adam asks. Never spawn OMP (`--engine omp` / `LIMEN_ENGINE=omp`). No model fallback: on quota or model failure, preserve work and ask.
 - F006 group (Adam, 15:10; engine/model superseded 2026-11-10): was Opus 5.5 xhigh lead plus Sol high members with one Opus high review; now use the Models default above for any further F006 spawns. Goal unchanged: refine without bloating logic.
 - Spawn `--detached` always: Herdr tab switching and GUI activity must not disturb Adam, who is using the Mac.
 - Hard rule for every job: never take Adam's focus or bring any window to the front; GUI checks use the repo fixture app or the Alice lab on the virtual display only.
