@@ -4,8 +4,11 @@
 // With --main-window 1 it adds a second, small window near the main display's bottom-right
 // corner, also ordered back behind every other window: the target for `vscreen window move`.
 // With --web 1 it adds a WKWebView window (HTML ids, classes, aria-labels) under the first one.
+// With --fullscreen 1 the first window enters full screen on --display, the target for
+// `vscreen window move --leave-fullscreen`. It then runs as a background-only (prohibited) app,
+// so the full-screen transition cannot make it active.
 //
-// Usage: vscreen-fixture --display <CGDirectDisplayID> [--x N] [--y N] [--title T] [--exit-after SECONDS] [--main-window 1] [--web 1]
+// Usage: vscreen-fixture --display <CGDirectDisplayID> [--x N] [--y N] [--title T] [--exit-after SECONDS] [--main-window 1] [--web 1] [--fullscreen 1]
 // --x/--y are points from the display's top-left corner. Events print as JSON lines on stdout.
 import AppKit
 import WebKit
@@ -28,6 +31,7 @@ struct FixtureOptions {
     var exitAfter: Double = 600
     var mainWindow = false
     var web = false
+    var fullScreen = false
 
     init(_ arguments: [String]) {
         var index = 0
@@ -42,6 +46,7 @@ struct FixtureOptions {
             case "--exit-after": exitAfter = Double(value) ?? exitAfter
             case "--main-window": mainWindow = value == "1"
             case "--web": web = value == "1"
+            case "--fullscreen": fullScreen = value == "1"
             default: fail("bad_arguments", "unknown argument: \(arguments[index])")
             }
             index += 2
@@ -93,10 +98,11 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScr
     func applicationDidFinishLaunching(_ notification: Notification) {
         let size = NSSize(width: 420, height: 150)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .miniaturizable],
+                              styleMask: options.fullScreen ? [.titled, .closable, .miniaturizable, .resizable] : [.titled, .closable, .miniaturizable],
                               backing: .buffered, defer: false)
         window.title = options.title
         window.isReleasedWhenClosed = false
+        if options.fullScreen { window.collectionBehavior = [.fullScreenPrimary] }
 
         field.frame = NSRect(x: 20, y: 95, width: 380, height: 24)
         field.placeholderString = "type here"
@@ -136,7 +142,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScr
         // Evidence for focus checks: any key-window or activation change prints an event.
         let center = NotificationCenter.default
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                     NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             center.addObserver(self, selector: #selector(focusChanged(_:)), name: name, object: nil)
         }
         // AXValue writes bypass the field editor and its delegate; a poll makes them visible.
@@ -172,6 +179,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScr
         }
         if let webWindow { ready["webWindowNumber"] = webWindow.windowNumber }
         emit(ready)
+        if options.fullScreen { window.toggleFullScreen(nil) }
     }
 
     /// A WKWebView window under the main fixture window, on the same display, ordered back.
@@ -251,7 +259,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScr
     }
 
     @objc func focusChanged(_ note: Notification) {
-        var event: [String: Any] = ["event": note.name.rawValue]
+        var event: [String: Any] = ["event": note.name.rawValue, "appActive": NSApp.isActive]
         if let window = note.object as? NSWindow { event["windowNumber"] = window.windowNumber }
         emit(event)
     }
@@ -282,7 +290,7 @@ guard options.display != CGMainDisplayID() else {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
+app.setActivationPolicy(options.fullScreen ? .prohibited : .accessory)
 let fixture = Fixture(options)
 app.delegate = fixture
 if options.exitAfter > 0 {

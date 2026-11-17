@@ -52,7 +52,7 @@ back on a later capture. To take it at a time that suits you, run a capture your
 | `vscreen display status` | Show whether the daemon runs and the display is online, with its frame. |
 | `vscreen display stop` | Stop the daemon and remove the virtual display. |
 | `vscreen window list [--pid P] [--app NAME] [--bundle ID] [--display virtual\|main\|ID] [--all-layers]` | List windows front to back: id (CGWindowID), pid, app, bundle id, title, frame, display, layer, on-screen, order. Layer 0 only unless --all-layers. |
-| `vscreen window move --window ID [--to virtual\|main\|DISPLAYID] [--x X --y Y] [--fit]` | Move a window by AXPosition to X,Y points from the target display's top-left (default virtual, 40,40; must be inside the display). --fit shrinks it to stay inside the display. Never raises, activates, or unminimizes; fails with window_minimized or not_arrived. |
+| `vscreen window move --window ID [--to virtual\|main\|DISPLAYID] [--x X --y Y] [--fit] [--leave-fullscreen]` | Move a window by AXPosition to X,Y points from the target display's top-left (default virtual, 40,40; must be inside the display). --fit shrinks it to stay inside the display. A full-screen window refuses the move (ax_failed) unless --leave-fullscreen: then it first leaves full screen (AXFullScreen false; leftFullScreen in the reply) and fails with fullscreen_not_left if it does not within 10 s. Never raises, activates, or unminimizes; fails with window_minimized or not_arrived. |
 | `vscreen tree --pid P [--window ID] [--depth N] [--max-nodes N]` | Accessibility tree of the app's windows as JSON: path, role, title, value, description (aria-label), identifier, domIdentifier, frame, actions, children. |
 | `vscreen click --pid P (--path PATH \| --match TERMS) [--window ID] [--action NAME \| --post --allow-activation-risk]` | Perform an AX action on the element: AXPress (default), AXConfirm, AXIncrement, AXDecrement, AXPick, or AXCancel; others (AXRaise, AXShowMenu) fail with action_not_allowed. --post sends mouse down/up at its centre to that pid only without moving the cursor; it may activate the app, so it needs --allow-activation-risk. |
 | `vscreen type --pid P (--path PATH \| --match TERMS) [--window ID] --text T [--mode value\|keys]` | value: set AXValue (replaces the text); fails with value_not_set or ax_failed when it does not take. keys: focus the element inside its app, then post Unicode key events to that pid only; fails with keys_not_routable when the app's focused element is another element, refuses control characters (use key), and fails with keys_no_effect when the value did not change. A window or sheet is never a target. |
@@ -85,8 +85,11 @@ activate an app, with one exception: `click --post` may, and runs only with
   `_AXUIElementGetWindow`, else by an identical frame among the app's AX windows that have no
   id (`axWindowMatch`). A window on another Space may be missing from the app's AX windows; the
   move then fails with `ax_window_not_found`. A minimized window fails with `window_minimized`
-  (vscreen does not unminimize it). When the window does not end up on the target display, the
-  move fails with `not_arrived`; `error.details.window` shows where it is.
+  (vscreen does not unminimize it). A full-screen window refuses AXPosition (`ax_failed`);
+  with `--leave-fullscreen` the move first writes `AXFullScreen` false, waits until the window
+  has left its full-screen Space and its frame rests, then moves it from that frame. When the
+  window does not end up on the target display, the move fails with `not_arrived`;
+  `error.details.window` shows where it is.
 - **Paths** come from `tree`: `w<CGWindowID>` for a window, then child indices in AXChildren
   order, e.g. `w174779/0`. A window without an id is `n<index in AXWindows>`. A path is stable
   while the window's element structure does not change.
@@ -182,7 +185,7 @@ given display without activating itself, and prints events as JSON lines (ready,
 value, input, and any key-window or activation change):
 
 ```sh
-vscreen-fixture --display <displayID> [--x N] [--y N] [--title T] [--exit-after SECONDS] [--main-window 1] [--web 1]
+vscreen-fixture --display <displayID> [--x N] [--y N] [--title T] [--exit-after SECONDS] [--main-window 1] [--web 1] [--fullscreen 1]
 ```
 
 It refuses the main display and exits after 600 s by default. `--main-window 1` adds a small
@@ -191,5 +194,9 @@ as a target for `window move`; it stays transparent unless another app's window 
 `--web 1` adds a WKWebView window under the first one with `web-text` (input), `web-button`, and
 `web-label` elements that carry HTML ids, classes, and aria-labels; it prints `web.input` and
 `web.click` events.
+`--fullscreen 1` makes the first window resizable and enters full screen on the given display
+(`NSWindowDidEnterFullScreenNotification`, then `NSWindowDidExitFullScreenNotification` when it
+leaves); the fixture then runs background-only, so it cannot become active. It is the target for
+`window move --leave-fullscreen`.
 `scripts/smoke.sh` runs doctor, display start/status, the fixture on the virtual display, and
 display stop, and fails if the frontmost app changed.

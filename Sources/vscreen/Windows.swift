@@ -218,8 +218,39 @@ func setAX(_ element: AXUIElement, _ attribute: String, size: CGSize) -> AXError
     return AXUIElementSetAttributeValue(element, attribute as CFString, axValue)
 }
 
+func axBool(_ element: AXUIElement, _ attribute: String) -> Bool? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+    return value as? Bool
+}
+
+/// Takes window `id` out of full screen by writing AXFullScreen false, then waits until the app
+/// reports it left full screen and its frame has stopped changing (the exit animation takes about
+/// a second). Returns the window as it rests then. The window keeps its CGWindowID.
+func leaveFullScreen(_ element: AXUIElement, id: Int) throws -> WindowInfo {
+    let error = AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, kCFBooleanFalse)
+    guard error == .success else {
+        throw CLIError("ax_failed", "leaving full screen failed with AXError \(error.rawValue)")
+    }
+    let deadline = Date(timeIntervalSinceNow: 10)
+    var last: CGRect?
+    var steady = 0
+    while Date() < deadline {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        guard axBool(element, "AXFullScreen") == false, let window = try? findWindow(id), window.onScreen else {
+            last = nil
+            steady = 0
+            continue
+        }
+        steady = window.frame == last ? steady + 1 : 0
+        last = window.frame
+        if steady >= 3 { return window }
+    }
+    throw CLIError("fullscreen_not_left", "window \(id) did not leave full screen within 10 s")
+}
+
 func windowMove(_ arguments: [String]) throws -> JSONObject {
-    let options = try Options(arguments, valueOptions: ["--window", "--to", "--x", "--y"], flagOptions: ["--fit"])
+    let options = try Options(arguments, valueOptions: ["--window", "--to", "--x", "--y"], flagOptions: ["--fit", "--leave-fullscreen"])
     guard let id = try options.optionalInt("--window", range: 1...Int(UInt32.max)) else {
         throw CLIError("bad_arguments", "window move needs --window ID")
     }
@@ -227,9 +258,10 @@ func windowMove(_ arguments: [String]) throws -> JSONObject {
                          y: try options.int("--y", default: 40, range: 0...20000))
     try requireAccessibility()
     let target = try resolveDisplay(options.string("--to") ?? "virtual")
-    let window = try findWindow(id)
+    let original = try findWindow(id)
+    var window = original
     let before = focusSnapshot(pid: window.pid)
-    guard let (element, match) = axWindow(for: window) else {
+    guard var (element, match) = axWindow(for: window) else {
         throw CLIError("ax_window_not_found",
                        "no AX window of pid \(window.pid) matches window \(id) (by id or frame); a window on another Space may be missing from AXWindows (onScreen: \(window.onScreen))")
     }
@@ -238,6 +270,16 @@ func windowMove(_ arguments: [String]) throws -> JSONObject {
        (minimized as? Bool) == true {
         throw CLIError("window_minimized",
                        "window \(id) is minimized; vscreen does not unminimize it, because that can bring it to the front")
+    }
+    // A full-screen window refuses AXPosition (ax_failed below) unless the caller asks to leave full screen.
+    var leftFullScreen = false
+    if options.has("--leave-fullscreen"), axBool(element, "AXFullScreen") == true {
+        window = try leaveFullScreen(element, id: id)
+        leftFullScreen = true
+        guard let found = axWindow(for: window) else {
+            throw CLIError("ax_window_not_found", "window \(id) left full screen, but no AX window of pid \(window.pid) matches it")
+        }
+        (element, match) = found
     }
     let displayFrame = CGDisplayBounds(target)
     guard offset.x < displayFrame.width, offset.y < displayFrame.height else {
@@ -269,7 +311,8 @@ func windowMove(_ arguments: [String]) throws -> JSONObject {
     let virtualID = virtualDisplayID()
     var result: JSONObject = [
         "window": windowJSON(moved, virtualID: virtualID),
-        "before": windowJSON(window, virtualID: virtualID),
+        "before": windowJSON(original, virtualID: virtualID),
+        "leftFullScreen": leftFullScreen,
         "to": ["display": Int(target), "frame": rectJSON(displayFrame)],
         "requested": ["x": Double(plan.origin.x), "y": Double(plan.origin.y)],
         "axWindowMatch": match.rawValue,
