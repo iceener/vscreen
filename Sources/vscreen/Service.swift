@@ -109,3 +109,65 @@ func runServe() -> Never {
     close(socket)
     exit(0)
 }
+
+let listenCommand = "__listen"
+
+func serviceStatus() -> JSONObject {
+    let path = Paths.serviceSocket.path
+    return ["socket": path, "listening": ServiceListener.isListening(at: path)]
+}
+
+func makeServiceListener(path: String) -> ServiceListener {
+    let owner = getuid()
+    return ServiceListener(path: path, admit: { uid, active in
+        ServicePolicy(facts: AdmissionFacts(userID: owner)).admit(peerUID: uid, activeChildren: active)
+    }, spawn: { connection in
+        try spawnSelf([serveCommand], io: .connection(connection))
+    })
+}
+
+struct AdmissionFacts: Facts {
+    let userID: uid_t
+
+    func isSandboxed(_ peer: PeerToken) -> Bool { false }
+    func isMember(_ peer: PeerToken, of scope: String) -> Bool { false }
+    func isMember(_ pid: pid_t, of scope: String) -> Bool { false }
+    func directory(at path: String) -> DirectoryFacts? { nil }
+    func virtualDisplayBounds() -> CGRect? { nil }
+    func window(_ id: CGWindowID) -> WindowFacts? { nil }
+    func processStart(_ pid: pid_t) -> Int? { nil }
+}
+
+func runListen(_ arguments: [String]) -> Never {
+    let path: String
+    do {
+        let options = try Options(arguments, syntax: CommandSyntax([listenCommand], values: ["--socket"]))
+        guard let socket = options.string("--socket"), socket.hasPrefix("/") else {
+            throw CLIError("bad_arguments", "__listen needs --socket ABSOLUTE_PATH")
+        }
+        path = socket
+    } catch let error as CLIError {
+        emitFailure(error)
+    } catch {
+        emitFailure(CLIError("internal", "\(error)"))
+    }
+    signal(SIGPIPE, SIG_IGN)
+    let listener = makeServiceListener(path: path)
+    do {
+        try listener.start()
+    } catch {
+        emitFailure(CLIError(error.code, "\(error)"))
+    }
+    let stops = [SIGTERM, SIGINT, SIGHUP].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+        source.setEventHandler {
+            listener.stop()
+            exit(0)
+        }
+        source.resume()
+        return source
+    }
+    FileHandle.standardOutput.write(jsonData(["ok": true, "socket": path, "pid": Int(getpid())]) + Data("\n".utf8))
+    withExtendedLifetime(stops) { dispatchMain() }
+}

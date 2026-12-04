@@ -19,6 +19,7 @@ enum Paths {
     static let daemonFailure = support.appendingPathComponent("display-failure.json")
     static let logs = home.appendingPathComponent("Library/Logs/vscreen")
     static let daemonLog = logs.appendingPathComponent("daemon.log")
+    static let serviceSocket = support.appendingPathComponent("service.sock")
 }
 
 /// Worst case of the daemon's startup: lock 2 s, online 5 s, mirror recovery 5 s, placement 2 s.
@@ -178,7 +179,7 @@ private func identifyDaemon(_ state: JSONObject) -> DaemonIdentity {
 
 func displayStatus() -> JSONObject {
     guard let state = readState(), let pid = state["pid"] as? Int, let id = state["displayID"] as? Int else {
-        return ["running": false, "online": false]
+        return ["running": false, "online": false, "service": serviceStatus()]
     }
     let identity = identifyDaemon(state)
     let running = identity == .ours
@@ -194,6 +195,7 @@ func displayStatus() -> JSONObject {
         "startedAt": state["startedAt"] as? String ?? "",
         "cursorGuard": state["cursorGuard"] as? Bool ?? false,
         "mainDisplay": rectJSON(CGDisplayBounds(CGMainDisplayID())),
+        "service": serviceStatus(),
     ]
     if online {
         result["frame"] = rectJSON(CGDisplayBounds(displayID))
@@ -315,6 +317,7 @@ final class DisplayDaemon {
     private var checking = false
     /// Listen-only tap on mouse moves; nil when the system refused it.
     private var cursorTap: CFMachPort?
+    private var service: ServiceListener?
 
     static var shared: DisplayDaemon?
 
@@ -409,6 +412,8 @@ final class DisplayDaemon {
             source.resume()
             signalSources.append(source)
         }
+
+        startService()
 
         // Watchdog: sleep/wake or a display reconnect can mirror the display or make it main later.
         CGDisplayRegisterReconfigurationCallback({ _, flags, _ in
@@ -509,8 +514,20 @@ final class DisplayDaemon {
         }
     }
 
+    private func startService() {
+        let listener = makeServiceListener(path: Paths.serviceSocket.path)
+        do {
+            try listener.start()
+            service = listener
+            logLine("service listens on \(listener.path)")
+        } catch {
+            logLine("service not started: \(error.code): \(error)")
+        }
+    }
+
     private func shutdown(_ signalNumber: Int32) {
         logLine("signal \(signalNumber); removing display")
+        service?.stop()
         removeState(ownedBy: getpid())
         display = nil
         exit(0)

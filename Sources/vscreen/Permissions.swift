@@ -21,6 +21,7 @@ enum SpawnIO {
     case inherit
     /// Child starts a new session, reads /dev/null, and writes stdout/stderr to the log file.
     case detached(logPath: String)
+    case connection(Int32)
 }
 
 /// Spawns this executable with `arguments` as its own TCC-responsible process.
@@ -43,6 +44,10 @@ func spawnSelf(_ arguments: [String], io: SpawnIO) throws -> pid_t {
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 1, logPath, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         posix_spawn_file_actions_adddup2(&actions, 1, 2)
+    case .connection(let socket):
+        posix_spawn_file_actions_adddup2(&actions, socket, 0)
+        posix_spawn_file_actions_adddup2(&actions, socket, 1)
+        posix_spawn_file_actions_addinherit_np(&actions, 2)
     }
     posix_spawnattr_setflags(&attributes, Int16(flags))
     let disclaim = responsibility_spawnattrs_setdisclaim(&attributes, 1)

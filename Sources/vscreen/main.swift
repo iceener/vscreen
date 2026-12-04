@@ -134,6 +134,9 @@ if arguments.first == daemonCommand {
 if arguments == [serveCommand] {
     runServe()
 }
+if arguments.first == listenCommand {
+    runListen(Array(arguments.dropFirst()))
+}
 let reexecuted = arguments.first == reexecMarker
 if reexecuted { arguments.removeFirst() }
 if !["help", "--help", "-h"].contains(arguments.first ?? "help") {
