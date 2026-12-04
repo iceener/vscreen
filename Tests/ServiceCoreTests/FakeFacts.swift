@@ -18,6 +18,10 @@ enum Fixture {
     static let otherJobWindow: CGWindowID = 30
     static let ownersWindow: CGWindowID = 40
     static let virtualDisplay = CGRect(x: 3008, y: 1692, width: 1920, height: 1200)
+
+    static func token(_ pid: pid_t, version: UInt32 = 0) -> PeerToken {
+        PeerToken(values: [0, 0, 0, 0, 0, UInt32(bitPattern: pid), 0, version])!
+    }
 }
 
 struct FakeFacts: Facts {
@@ -47,7 +51,8 @@ struct FakeFacts: Facts {
     ]
     var starts: [pid_t: Int] = [Fixture.peer: 1, Fixture.app: 2, Fixture.helper: 5, Fixture.otherJobApp: 3, Fixture.ownersApp: 4]
 
-    func isSandboxed(_ pid: pid_t) -> Bool { sandboxed.contains(pid) }
+    func isSandboxed(_ peer: PeerToken) -> Bool { sandboxed.contains(peer.pid) }
+    func isMember(_ peer: PeerToken, of scope: String) -> Bool { isMember(peer.pid, of: scope) }
     func isMember(_ pid: pid_t, of scope: String) -> Bool { members[scope]?.contains(pid) ?? false }
     func directory(at path: String) -> DirectoryFacts? { directories[path] }
     func virtualDisplayBounds() -> CGRect? { display }

@@ -34,12 +34,12 @@ private func refusal(_ body: () throws(Refusal) -> Void) -> Refusal? {
 private func ask(_ argv: [String], scope: String = scope, peer: pid_t = peer,
                  _ change: (inout FakeFacts) -> Void = { _ in }) -> Refusal? {
     refusal { () throws(Refusal) in
-        _ = try policy(change).authorize(ServiceRequest(scope: scope, argv: argv), peer: peer)
+        _ = try policy(change).authorize(ServiceRequest(scope: scope, argv: argv), peer: Fixture.token(peer))
     }
 }
 
 private func authorized(_ argv: [String]) throws -> Authorization {
-    try policy().authorize(ServiceRequest(scope: scope, argv: argv), peer: peer)
+    try policy().authorize(ServiceRequest(scope: scope, argv: argv), peer: Fixture.token(peer))
 }
 
 struct RefusalCodeTests {
@@ -69,15 +69,15 @@ struct AdmissionTests {
 
 struct RequestOrderTests {
     @Test func malformedLineIsBadRequest() {
-        let refused = refusal { () throws(Refusal) in _ = try policy().authorize(line: Data("{\"v\":2}".utf8), peer: peer) }
+        let refused = refusal { () throws(Refusal) in _ = try policy().authorize(line: Data("{\"v\":2}".utf8), peer: Fixture.token(peer)) }
         #expect(refused?.code == .badRequest)
-        let garbage = refusal { () throws(Refusal) in _ = try policy().authorize(line: Data("tree --pid 1".utf8), peer: peer) }
+        let garbage = refusal { () throws(Refusal) in _ = try policy().authorize(line: Data("tree --pid 1".utf8), peer: Fixture.token(peer)) }
         #expect(garbage?.code == .badRequest)
     }
 
     @Test func wellFormedLineIsAuthorized() throws {
         let line = try ServiceRequest(scope: scope, argv: ["tree", "--pid", "\(app)"]).line().dropLast()
-        let authorization = try policy().authorize(line: Data(line), peer: peer)
+        let authorization = try policy().authorize(line: Data(line), peer: Fixture.token(peer))
         #expect(authorization.command.name == .tree)
         #expect(authorization.command.pid == app)
         #expect(authorization.command.window == nil)
@@ -90,7 +90,7 @@ struct RequestOrderTests {
 
     @Test func badRequestComesBeforeEverything() {
         let refused = refusal { () throws(Refusal) in
-            _ = try policy { $0.sandboxed = []; $0.display = nil }.authorize(line: Data("[]".utf8), peer: peer)
+            _ = try policy { $0.sandboxed = []; $0.display = nil }.authorize(line: Data("[]".utf8), peer: Fixture.token(peer))
         }
         #expect(refused?.code == .badRequest)
     }

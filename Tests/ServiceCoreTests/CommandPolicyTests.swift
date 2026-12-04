@@ -6,7 +6,7 @@ import Testing
 
 private func job(_ argv: [String], _ change: (inout FakeFacts) -> Void = { _ in }) throws -> JobPolicy<FakeFacts> {
     let policy = ServicePolicy(facts: FakeFacts())
-    let authorization = try policy.authorize(ServiceRequest(scope: Fixture.scope, argv: argv), peer: Fixture.peer)
+    let authorization = try policy.authorize(ServiceRequest(scope: Fixture.scope, argv: argv), peer: Fixture.token(Fixture.peer))
     var facts = FakeFacts()
     change(&facts)
     return JobPolicy(policy: ServicePolicy(facts: facts), authorization: authorization)

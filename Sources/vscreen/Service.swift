@@ -78,3 +78,34 @@ func discard(_ payload: Payload?) {
     guard case .file(let path) = payload else { return }
     try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent)
 }
+
+let serveCommand = "__serve"
+
+func serviceDisplayBounds() -> CGRect? {
+    let status = displayStatus()
+    guard status["running"] as? Bool == true, let id = status["displayID"] as? Int else { return nil }
+    return CGDisplayBounds(CGDirectDisplayID(id))
+}
+
+func serviceFacts() -> SystemFacts {
+    SystemFacts(canary: Paths.support.path, virtualDisplay: { serviceDisplayBounds() })
+}
+
+func runServe() -> Never {
+    signal(SIGPIPE, SIG_IGN)
+    let socket = fcntl(0, F_DUPFD_CLOEXEC, 3)
+    let null = open("/dev/null", O_RDWR)
+    if null >= 0 {
+        dup2(null, 0)
+        dup2(null, 1)
+        if null > 2 { close(null) }
+    }
+    guard socket >= 0 else { exit(1) }
+    let policy = ServicePolicy(facts: serviceFacts())
+    let outcome = ServiceSession.serve(socket: socket, policy: policy) { authorization in
+        serviceOutcome(authorization, policy: policy, peerSocket: socket)
+    }
+    discard(outcome.payload)
+    close(socket)
+    exit(0)
+}

@@ -59,4 +59,12 @@ int sandbox_check(pid_t pid, const char *_Nullable operation, int type, ...);
 int vscreen_sandbox_check_any(pid_t pid);
 int vscreen_sandbox_check_path(pid_t pid, const char *operation, const char *path);
 
+int sandbox_check_by_audit_token(audit_token_t token, const char *_Nullable operation, int type, ...);
+int vscreen_peer_token(int fd, audit_token_t *token);
+int vscreen_sandbox_check_token_any(const audit_token_t *token);
+int vscreen_sandbox_check_token_path(const audit_token_t *token, const char *operation, const char *path);
+pid_t vscreen_audit_token_pid(const audit_token_t *token);
+int vscreen_audit_token_pidversion(const audit_token_t *token);
+int vscreen_pid_version(pid_t pid, int *version);
+
 NS_ASSUME_NONNULL_END

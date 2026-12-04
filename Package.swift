@@ -7,7 +7,8 @@ let package = Package(
     targets: [
         .target(
             name: "CPrivate",
-            path: "Sources/CPrivate"
+            path: "Sources/CPrivate",
+            linkerSettings: [.linkedLibrary("bsm")]
         ),
         .executableTarget(
             name: "vscreen",

@@ -131,6 +131,9 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == daemonCommand {
     runDisplayDaemon(Array(arguments.dropFirst()))
 }
+if arguments == [serveCommand] {
+    runServe()
+}
 let reexecuted = arguments.first == reexecMarker
 if reexecuted { arguments.removeFirst() }
 if !["help", "--help", "-h"].contains(arguments.first ?? "help") {

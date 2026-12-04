@@ -93,15 +93,92 @@ public enum Sandbox {
 
     public static func membership(of pid: pid_t, in folder: String, canary: String) -> Membership {
         guard pid > 0 else { return .notMember(.invalidPid) }
+        return membership(in: folder, canary: canary, identity: { ProcessIdentity.live(pid) },
+                          sandboxed: { rawSandboxed(pid) }, mayWrite: { rawMayWrite(pid, $0) })
+    }
+
+    public static func rawSandboxed(_ peer: PeerToken) -> SandboxAnswer {
+        let result = peer.withToken { vscreen_sandbox_check_token_any($0) }
+        switch result {
+        case 1: return .yes
+        case 0: return .no
+        default: return .unknown(result)
+        }
+    }
+
+    public static func rawMayWrite(_ peer: PeerToken, _ path: String) -> SandboxAnswer {
+        guard !path.utf8.contains(0) else { return .unknown(-1) }
+        let result = peer.withToken { token in path.withCString { vscreen_sandbox_check_token_path(token, writeOperation, $0) } }
+        switch result {
+        case 0: return .yes
+        case 1: return .no
+        default: return .unknown(result)
+        }
+    }
+
+    public static func isSandboxed(_ peer: PeerToken) -> Bool {
+        guard let before = PeerIdentity.live(peer) else { return false }
+        guard rawSandboxed(peer) == .yes else { return false }
+        return PeerIdentity.live(peer) == before
+    }
+
+    public static func membership(of peer: PeerToken, in folder: String, canary: String) -> Membership {
+        guard peer.pid > 0 else { return .notMember(.invalidPid) }
+        return membership(in: folder, canary: canary, identity: { PeerIdentity.live(peer) },
+                          sandboxed: { rawSandboxed(peer) }, mayWrite: { rawMayWrite(peer, $0) })
+    }
+
+    private static func membership<Identity: Equatable>(
+        in folder: String, canary: String, identity: () -> Identity?, sandboxed: () -> SandboxAnswer,
+        mayWrite: (String) -> SandboxAnswer
+    ) -> Membership {
         guard isCanonicalDirectory(folder) else { return .notMember(.folderNotCanonical) }
         guard isCanonicalDirectory(canary) else { return .notMember(.canaryNotCanonical) }
         guard folder != canary else { return .notMember(.folderIsCanary) }
-        guard let before = ProcessIdentity.live(pid) else { return .notMember(.processGone) }
-        guard rawSandboxed(pid) == .yes else { return .notMember(.notSandboxed) }
-        guard rawMayWrite(pid, folder) == .yes else { return .notMember(.mayNotWriteFolder) }
-        guard rawMayWrite(pid, canary) == .no else { return .notMember(.mayWriteCanary) }
-        guard let after = ProcessIdentity.live(pid) else { return .notMember(.processGone) }
+        guard let before = identity() else { return .notMember(.processGone) }
+        guard sandboxed() == .yes else { return .notMember(.notSandboxed) }
+        guard mayWrite(folder) == .yes else { return .notMember(.mayNotWriteFolder) }
+        guard mayWrite(canary) == .no else { return .notMember(.mayWriteCanary) }
+        guard let after = identity() else { return .notMember(.processGone) }
         guard after == before else { return .notMember(.processChanged) }
         return .member
+    }
+}
+
+public struct PeerToken: Hashable, Sendable {
+    public let values: [UInt32]
+
+    public init?(values: [UInt32]) {
+        guard values.count == 8 else { return nil }
+        self.values = values
+    }
+
+    public init?(socket fd: Int32) {
+        var token = audit_token_t()
+        guard vscreen_peer_token(fd, &token) == 0 else { return nil }
+        values = withUnsafeBytes(of: token.val) { Array($0.bindMemory(to: UInt32.self)) }
+    }
+
+    public var pid: pid_t { withToken { vscreen_audit_token_pid($0) } }
+    public var pidVersion: Int32 { withToken { vscreen_audit_token_pidversion($0) } }
+
+    func withToken<T>(_ body: (UnsafePointer<audit_token_t>) -> T) -> T {
+        var token = audit_token_t()
+        withUnsafeMutableBytes(of: &token.val) { raw in
+            for (index, value) in values.enumerated() { raw.storeBytes(of: value, toByteOffset: index * 4, as: UInt32.self) }
+        }
+        return body(&token)
+    }
+}
+
+public struct PeerIdentity: Equatable, Sendable {
+    public let process: ProcessIdentity
+    public let pidVersion: Int32
+
+    public static func live(_ peer: PeerToken) -> PeerIdentity? {
+        guard let process = ProcessIdentity.live(peer.pid) else { return nil }
+        var version: Int32 = 0
+        guard vscreen_pid_version(peer.pid, &version) == 0, version == peer.pidVersion else { return nil }
+        return PeerIdentity(process: process, pidVersion: version)
     }
 }

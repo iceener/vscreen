@@ -57,7 +57,8 @@ public struct WindowFacts: Equatable, Sendable {
 
 public protocol Facts: Sendable {
     var userID: uid_t { get }
-    func isSandboxed(_ pid: pid_t) -> Bool
+    func isSandboxed(_ peer: PeerToken) -> Bool
+    func isMember(_ peer: PeerToken, of scope: String) -> Bool
     func isMember(_ pid: pid_t, of scope: String) -> Bool
     func directory(at path: String) -> DirectoryFacts?
     func virtualDisplayBounds() -> CGRect?
@@ -95,7 +96,7 @@ public struct WindowSnapshot: Equatable, Sendable {
 
 public struct Authorization: Equatable, Sendable {
     public let request: ServiceRequest
-    public let peer: pid_t
+    public let peer: PeerToken
     public let command: GatedCommand
     public let processes: [ProcessSnapshot]
     public let windows: [WindowSnapshot]
@@ -212,7 +213,7 @@ public struct ServicePolicy<F: Facts>: Sendable {
         return .accept
     }
 
-    public func authorize(line: Data, peer: pid_t) throws(Refusal) -> Authorization {
+    public func authorize(line: Data, peer: PeerToken) throws(Refusal) -> Authorization {
         let request: ServiceRequest
         do {
             request = try ServiceRequest.parse(line)
@@ -222,7 +223,7 @@ public struct ServicePolicy<F: Facts>: Sendable {
         return try authorize(request, peer: peer)
     }
 
-    public func authorize(_ request: ServiceRequest, peer: pid_t) throws(Refusal) -> Authorization {
+    public func authorize(_ request: ServiceRequest, peer: PeerToken) throws(Refusal) -> Authorization {
         guard facts.isSandboxed(peer) else {
             throw Refusal(.peerNotSandboxed, "the asking process is not in a sandbox; run vscreen directly")
         }
@@ -274,7 +275,7 @@ public struct ServicePolicy<F: Facts>: Sendable {
         }
     }
 
-    private func checkScope(_ scope: String, peer: pid_t) throws(Refusal) {
+    private func checkScope(_ scope: String, peer: PeerToken) throws(Refusal) {
         func refuse(_ why: String) -> Refusal { Refusal(.scopeRefused, "scope \(scope): \(why)") }
         guard scope.hasPrefix("/"), !scope.utf8.contains(0) else { throw refuse("must be an absolute path") }
         guard !Self.isUnderDev(scope) else { throw refuse("must not be under /dev") }
