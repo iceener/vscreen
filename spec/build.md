@@ -29,6 +29,7 @@
 
 ## PROVEN
 
+- `F008-service-mode` (PROVEN, 2026-12-04): inside a sandbox `vscreen` is a client of a service in the display daemon, which acts only on windows of the asking job on the virtual display (membership by the kernel sandbox, no token). 135 tests in the debug and the release build, `scripts/service-check.sh` 40 of 40, and one sandboxed agent run that drew and captured an app window through it. Not live-checked: a job window on the main display (`VSCREEN_CHECK_MAIN_WINDOW=1`), and macOS 27. The first install removed a folder by a recursive delete of a wrongly computed path; clean-up now takes one file and one empty folder. `docs/usage.md`, "Service mode".
 - `F007-limen-extension-optional` (PROVEN): pi and omp start in this repo without limen; the committed limen stubs load nothing when limen is absent and all hooks when it is present.
 - `F002-window-ax-control` (PROVEN): window list/move, AX tree, allow-listed click, value typing without activating the app; review 1 repaired and live-checked on the fixture.
 - `F001-vscreen-core-display` (PROVEN): signed bundle with its own TCC identity, daemon-held virtual display at the bottom-right corner; review 1 repaired (locks, main/mirror guard and watchdog, daemon identity).

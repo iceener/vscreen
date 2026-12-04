@@ -200,3 +200,38 @@ leaves); the fixture then runs background-only, so it cannot become active. It i
 `window move --leave-fullscreen`.
 `scripts/smoke.sh` runs doctor, display start/status, the fixture on the virtual display, and
 display stop, and fails if the frontmost app changed.
+
+## Service mode: a command inside a sandbox
+
+A program inside a macOS sandbox (`sandbox-exec`) cannot use vscreen's permissions, and must not: with
+them it could read and control every window. So inside a sandbox the same `vscreen` command is a
+client. It sends its arguments to a service, and the service acts only on the windows of the job
+that asks.
+
+- **The service** is the display daemon. While the display runs, it listens on
+  `~/Library/Application Support/vscreen/service.sock` (mode 0600); `vscreen display status` shows
+  `service: {socket, listening}`. For each request it starts one worker (`vscreen __serve`), which
+  checks, acts, answers and exits. Start the display outside the sandbox; a client cannot.
+- **Whose window.** The client sends the real path of its `TMPDIR` as its scope. The kernel says
+  whether the asking process is sandboxed, may write that folder, and may not write vscreen's own
+  folder. A target process must pass the same test for the same folder. So two jobs must not share
+  a writable folder, and a process outside any sandbox is never a target.
+- **Where.** A target window must be inside the virtual display.
+- **Allowed:** `display status`, `doctor`, `window list` (only the job's windows), `tree`, `click`,
+  `type`, `key`, and `shot` and `record` of one window (`--window` or `--pid`); the client writes
+  the `-o` file itself.
+- **Refused** (`not_allowed_in_service`): `display start|stop`, `permissions request`,
+  `window move`, `click --post`, `--allow-main`, `--display`, `--title`.
+- **Codes:** `peer_not_sandboxed`, `scope_refused`, `not_owned`, `outside_virtual_display`,
+  `element_outside_job`, `target_changed`, `service_busy` (8 requests at one time), `bad_request`,
+  `display_not_running`, and from the client `service_unreachable`. A client never acts directly.
+- **What the sandbox must allow:** a connection to the socket path, a read of
+  `~/Applications/vscreen.app` (call the binary by that path), and for the job's app the Mach
+  services of a window and `com.apple.tccd.system`, without which its elements cannot be read
+  from outside.
+- `VSCREEN_SERVICE_SOCKET=PATH` forces client mode and names the socket (tests).
+
+`scripts/service-check.sh` is the live check, for the owner after an install: three fixture windows
+on the virtual display (two sandboxes and one outside), 40 cases. It opens a window on the main
+display only with `VSCREEN_CHECK_MAIN_WINDOW=1`. `swift test` and `swift test -c release` must both
+pass before an install: the installed binary is the release build.
