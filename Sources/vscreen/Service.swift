@@ -75,8 +75,8 @@ func serviceOutcome<F: Facts>(_ authorization: Authorization, policy: ServicePol
 }
 
 func discard(_ payload: Payload?) {
-    guard case .file(let path) = payload else { return }
-    try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent)
+    guard case .file(let output) = payload else { return }
+    output.remove()
 }
 
 let serveCommand = "__serve"
@@ -93,6 +93,7 @@ func serviceFacts() -> SystemFacts {
 
 func runServe() -> Never {
     signal(SIGPIPE, SIG_IGN)
+    chdir("/")
     let socket = fcntl(0, F_DUPFD_CLOEXEC, 3)
     let null = open("/dev/null", O_RDWR)
     if null >= 0 {

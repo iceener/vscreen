@@ -20,7 +20,11 @@ cd "$ROOT"
 swift build --product vscreen-fixture >&2
 FIXTURE="$(swift build --show-bin-path)/vscreen-fixture"
 
-WORK="$(cd "$(mktemp -d /private/tmp/vscreen-service-check-XXXXXX)" && pwd -P)"
+WORK="$(mktemp -d /private/tmp/vscreen-service-check-XXXXXX)"
+case "$WORK" in
+  /private/tmp/vscreen-service-check-??????) ;;
+  *) echo "FAIL: no work folder" >&2; exit 1 ;;
+esac
 JOB_A="$WORK/job-a"
 JOB_B="$WORK/job-b"
 mkdir -m 700 "$JOB_A" "$JOB_B"
@@ -41,7 +45,9 @@ OWN_DISPLAY=0
 cleanup() {
   for pid in "${FIXTURE_PIDS[@]+"${FIXTURE_PIDS[@]}"}"; do kill "$pid" 2>/dev/null || true; done
   if [ "$OWN_DISPLAY" = 1 ]; then "$VS" display stop >/dev/null || true; fi
-  rm -rf "$WORK"
+  case "$WORK" in
+    /private/tmp/vscreen-service-check-??????) rm -rf "$WORK" ;;
+  esac
 }
 trap cleanup EXIT
 
@@ -186,9 +192,12 @@ check "permissions request" not_allowed_in_service "$(as_a permissions request)"
 check "scope /dev" scope_refused "$(as_job /dev "$PROFILE_A" doctor)"
 check "scope of the home folder" scope_refused "$(as_job "$HOME" "$PROFILE_A" doctor)"
 check "scope of job B from job A" scope_refused "$(as_job "$JOB_B" "$PROFILE_A" doctor)"
-check "raw client with a false scope" scope_refused "$(raw "$PROFILE_A" "{\"v\":1,\"scope\":\"$JOB_B\",\"argv\":[\"doctor\"]}")"
-check "raw client with its own scope" ok "$(raw "$PROFILE_A" "{\"v\":1,\"scope\":\"$JOB_A\",\"argv\":[\"display\",\"status\"]}")"
-check "raw client outside a sandbox" peer_not_sandboxed "$(raw "" "{\"v\":1,\"scope\":\"$JOB_A\",\"argv\":[\"doctor\"]}")"
+REQUEST_FALSE_SCOPE="$(printf '{"v":1,"scope":"%s","argv":["doctor"]}' "$JOB_B")"
+REQUEST_OWN_SCOPE="$(printf '{"v":1,"scope":"%s","argv":["display","status"]}' "$JOB_A")"
+REQUEST_DOCTOR="$(printf '{"v":1,"scope":"%s","argv":["doctor"]}' "$JOB_A")"
+check "raw client with a false scope" scope_refused "$(raw "$PROFILE_A" "$REQUEST_FALSE_SCOPE")"
+check "raw client with its own scope" ok "$(raw "$PROFILE_A" "$REQUEST_OWN_SCOPE")"
+check "raw client outside a sandbox" peer_not_sandboxed "$(raw "" "$REQUEST_DOCTOR")"
 check "raw client with a bad request" bad_request "$(raw "$PROFILE_A" "tree --pid $A_PID")"
 check "client outside a sandbox, forced by VSCREEN_SERVICE_SOCKET" peer_not_sandboxed \
   "$(TMPDIR="$JOB_A" VSCREEN_SERVICE_SOCKET="$SOCKET" "$VS" doctor || true)"

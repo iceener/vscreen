@@ -53,9 +53,7 @@ public enum UnixSocket {
     public static func listen(_ path: String, mode: mode_t, backlog: Int32 = 16) throws(SocketError) -> Int32 {
         _ = try address(path)
         let parent = (path as NSString).deletingLastPathComponent
-        var template = Array((parent + "/.b-XXXXXX").utf8CString)
-        guard let made = mkdtemp(&template) else { throw SocketError("mkdtemp", errno) }
-        let folder = String(cString: made)
+        guard let folder = FreshFolder.make(template: parent + "/.b-XXXXXX") else { throw SocketError("mkdtemp", errno) }
         let temporary = folder + "/s"
         defer {
             unlink(temporary)

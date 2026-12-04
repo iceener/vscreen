@@ -73,11 +73,11 @@ func runClient(_ arguments: [String], socket path: String) -> Never {
         emitFailure(CLIError("service_unreachable", "cannot reach the vscreen service at \(path): \(error)",
                              details: ["socket": path, "errno": Int(error.code)]))
     }
+    let stops = Syntax.find(arguments) == Syntax.record ? closeWriteSideOnSignal(connection) : []
     guard UnixSocket.writeAll(connection, line) else {
         emitFailure(CLIError("service_unreachable", "the vscreen service at \(path) closed the connection: \(String(cString: strerror(errno)))",
                              details: ["socket": path, "errno": Int(errno)]))
     }
-    let stops = Syntax.find(arguments) == Syntax.record ? closeWriteSideOnSignal(connection) : []
     withExtendedLifetime(stops) {
         receive(from: connection, socket: path, output: request.output)
     }

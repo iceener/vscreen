@@ -79,7 +79,7 @@ struct SessionOverASocketPairTests {
         let (server, client) = try Sockets.pair()
         defer { close(client) }
         DispatchQueue.global().async {
-            ServiceSession.send(ServiceOutcome(answer: ["ok": true, "pixels": 1], payload: .file(file)), to: server)
+            ServiceSession.send(ServiceOutcome(answer: ["ok": true, "pixels": 1], payload: .file(TemporaryOutput(folder: temp.path, file: file))), to: server)
             close(server)
         }
         let answer = try Sockets.answer(try Sockets.readToEnd(client))
@@ -90,7 +90,7 @@ struct SessionOverASocketPairTests {
     @Test func missingPayloadFileIsAFailureWithoutPayload() throws {
         let (server, client) = try Sockets.pair()
         defer { close(client) }
-        ServiceSession.send(ServiceOutcome(answer: ["ok": true], payload: .file("/private/tmp/vscreen-missing-\(UUID().uuidString)")), to: server)
+        ServiceSession.send(ServiceOutcome(answer: ["ok": true], payload: .file(TemporaryOutput(folder: "/private/tmp", file: "/private/tmp/vscreen-missing-\(UUID().uuidString)"))), to: server)
         close(server)
         let answer = try Sockets.answer(try Sockets.readToEnd(client))
         #expect(try Sockets.code(answer.head) == "output_failed")

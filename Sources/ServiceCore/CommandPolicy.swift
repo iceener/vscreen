@@ -73,7 +73,7 @@ public final class JobPolicy<F: Facts>: CommandPolicy {
 
 public enum Payload: Equatable, Sendable {
     case data(Data)
-    case file(String)
+    case file(TemporaryOutput)
 }
 
 public struct ServiceOutcome: @unchecked Sendable {

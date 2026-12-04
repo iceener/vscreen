@@ -401,28 +401,30 @@ func record(_ arguments: [String], policy: Policy) throws -> CommandResult {
     let fps = try options.int("--fps", default: 30, range: 1...60)
     try preflightScreenRecording()
     let request = try CaptureRequest(options, policy: policy)
-    let output = try requested ?? serviceRecordingURL()
+    let temporary = requested == nil ? try serviceRecording() : nil
+    guard let output = requested ?? temporary.map({ URL(fileURLWithPath: $0.file) }) else {
+        throw CLIError("output_failed", "the recording has no output")
+    }
     let gate = StopGate()
     if let peer = policy.peerSocket { gate.watch(peer: peer) }
     let json: JSONObject
     do {
         json = try recordMovie(request: request, output: output, gate: gate, duration: duration, fps: fps)
     } catch {
-        if requested == nil { discard(.file(output.path)) }
+        temporary?.remove()
         throw error
     }
-    guard requested == nil else { return CommandResult(json) }
+    guard let temporary else { return CommandResult(json) }
     var result = json
     result["path"] = nil
-    return CommandResult(result, payload: .file(output.path))
+    return CommandResult(result, payload: .file(temporary))
 }
 
-private func serviceRecordingURL() throws -> URL {
-    var template = Array((NSTemporaryDirectory() + "vscreen-record-XXXXXX").utf8CString)
-    guard let folder = mkdtemp(&template) else {
+private func serviceRecording() throws -> TemporaryOutput {
+    guard let output = TemporaryOutput.make(in: NSTemporaryDirectory(), prefix: "vscreen-record-", name: "record.mov") else {
         throw CLIError("output_failed", "cannot make a temporary folder: \(String(cString: strerror(errno)))")
     }
-    return URL(fileURLWithPath: String(cString: folder)).appendingPathComponent("record.mov")
+    return output
 }
 
 private func recordMovie(request: CaptureRequest, output: URL, gate: StopGate, duration: Double, fps: Int) throws -> JSONObject {

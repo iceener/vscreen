@@ -12,9 +12,7 @@ struct TempFolder: ~Copyable {
     let path: String
 
     init(prefix: String = NSTemporaryDirectory() + "vscreen-service-test-") throws {
-        let template = prefix + "XXXXXX"
-        var bytes = Array(template.utf8CString)
-        guard let made = mkdtemp(&bytes) else { throw LabError(description: "mkdtemp failed: errno \(errno)") }
+        guard let made = FreshFolder.make(template: prefix + "XXXXXX") else { throw LabError(description: "mkdtemp failed: errno \(errno)") }
         guard let resolved = realpath(made, nil) else { throw LabError(description: "realpath failed: errno \(errno)") }
         defer { free(resolved) }
         path = String(cString: resolved)

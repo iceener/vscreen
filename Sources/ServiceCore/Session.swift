@@ -63,8 +63,8 @@ public enum ServiceSession {
         case .data(let data):
             let head = line(outcome.answer, payloadBytes: data.count)
             return UnixSocket.writeAll(fd, head) && (!isPayloadHead(head) || UnixSocket.writeAll(fd, data))
-        case .file(let path):
-            return sendFile(outcome.answer, path: path, to: fd)
+        case .file(let output):
+            return sendFile(outcome.answer, path: output.file, to: fd)
         }
     }
 
