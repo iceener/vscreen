@@ -29,11 +29,14 @@ func emitSuccess(_ fields: JSONObject) -> Never {
     exit(0)
 }
 
-func emitFailure(_ error: CLIError) -> Never {
+func failureObject(_ error: CLIError) -> JSONObject {
     var fields: JSONObject = ["code": error.code, "message": error.message]
     if let details = error.details { fields["details"] = details }
-    let object: JSONObject = ["ok": false, "error": fields]
-    FileHandle.standardOutput.write(jsonData(object) + Data("\n".utf8))
+    return ["ok": false, "error": fields]
+}
+
+func emitFailure(_ error: CLIError) -> Never {
+    FileHandle.standardOutput.write(jsonData(failureObject(error)) + Data("\n".utf8))
     exit(1)
 }
 

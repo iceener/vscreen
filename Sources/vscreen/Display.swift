@@ -2,6 +2,7 @@ import CPrivate
 import CoreGraphics
 import Darwin
 import Foundation
+import ServiceCore
 
 /// Hidden argv[1] that runs the display daemon. Not listed in help.
 let daemonCommand = "__display-daemon"
@@ -24,9 +25,6 @@ enum Paths {
 /// The caller waits longer, so it never kills a daemon in the middle of a recovery.
 private let daemonStartDeadline: Double = 30
 private let daemonLockWait: Double = 2
-
-private let startValueOptions: Set<String> = ["--width", "--height", "--origin"]
-private let startFlagOptions: Set<String> = ["--no-hidpi"]
 
 struct DisplayConfig {
     var width: Int
@@ -160,27 +158,16 @@ enum DaemonIdentity: String {
     case unidentified
 }
 
-/// Name and start time (microseconds since 1970) of a live process.
-func processIdentity(_ pid: pid_t) -> (name: String, start: Int)? {
-    var info = proc_bsdinfo()
-    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-    let name = withUnsafeBytes(of: info.pbi_comm) { raw in
-        String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-    }
-    return (name, Int(info.pbi_start_tvsec) * 1_000_000 + Int(info.pbi_start_tvusec))
-}
-
 /// Identifies the daemon by pid, process name, and the start time stored in its state.
 /// The name and start time survive a reinstall that unlinks the daemon's executable.
 func identifyDaemon(pid: Int, start: Int?) -> DaemonIdentity {
     guard pid > 0, let pid = pid_t(exactly: pid) else { return .gone }
     if kill(pid, 0) != 0, errno == ESRCH { return .gone }
-    guard let process = processIdentity(pid) else { return .unidentified }
+    guard let process = ProcessIdentity.any(pid) else { return .unidentified }
     guard process.name == "vscreen" else { return .gone }
     // State written before start times were stored: the name is all there is.
     guard let start else { return .ours }
-    return process.start == start ? .ours : .gone
+    return process.startMicroseconds == start ? .ours : .gone
 }
 
 private func identifyDaemon(_ state: JSONObject) -> DaemonIdentity {
@@ -230,7 +217,7 @@ private func unidentifiedError(_ pid: Int) -> CLIError {
 }
 
 func displayStart(_ arguments: [String]) throws -> JSONObject {
-    let config = try DisplayConfig(Options(arguments, valueOptions: startValueOptions, flagOptions: startFlagOptions))
+    let config = try DisplayConfig(Options(arguments, syntax: Syntax.displayStart))
     return try withControlLock {
         let current = displayStatus()
         if current["running"] as? Bool == true {
@@ -410,7 +397,7 @@ final class DisplayDaemon {
                 "frame": rectJSON(frame),
             ],
         ]
-        if let start = processIdentity(getpid())?.start { state["pidStart"] = start }
+        if let start = ProcessIdentity.any(getpid())?.startMicroseconds { state["pidStart"] = start }
         try writeState(state)
 
         for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
@@ -544,7 +531,7 @@ final class DisplayDaemon {
 func runDisplayDaemon(_ arguments: [String]) -> Never {
     logLine("daemon \(getpid()) starting: \(arguments.joined(separator: " "))")
     do {
-        let config = try DisplayConfig(Options(arguments, valueOptions: startValueOptions, flagOptions: startFlagOptions))
+        let config = try DisplayConfig(Options(arguments, syntax: Syntax.displayStart))
         let daemon = DisplayDaemon()
         DisplayDaemon.shared = daemon
         try daemon.start(config)

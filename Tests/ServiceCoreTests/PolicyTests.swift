@@ -4,43 +4,17 @@ import Foundation
 import ServiceCore
 import Testing
 
-private let user: uid_t = 501
-private let scope = "/private/tmp/runs/job-a/tmp"
-private let otherScope = "/private/tmp/runs/job-b/tmp"
-private let peer: pid_t = 100
-private let app: pid_t = 200
-private let otherJobApp: pid_t = 300
-private let ownersApp: pid_t = 400
-private let appWindow: CGWindowID = 20
-private let otherJobWindow: CGWindowID = 30
-private let ownersWindow: CGWindowID = 40
-private let straddlingWindow: CGWindowID = 21
-private let virtualDisplay = CGRect(x: 3008, y: 1692, width: 1920, height: 1200)
-
-private struct FakeFacts: Facts {
-    var userID: uid_t = user
-    var sandboxed: Set<pid_t> = [peer, app, otherJobApp]
-    var members: [String: Set<pid_t>] = [scope: [peer, app], otherScope: [otherJobApp]]
-    var directories: [String: DirectoryFacts] = [
-        scope: DirectoryFacts(realPath: scope, isDirectory: true, ownerUID: user, mode: 0o700),
-        otherScope: DirectoryFacts(realPath: otherScope, isDirectory: true, ownerUID: user, mode: 0o700),
-    ]
-    var display: CGRect? = virtualDisplay
-    var windows: [CGWindowID: WindowFacts] = [
-        appWindow: WindowFacts(ownerPID: app, windowServerBounds: CGRect(x: 3048, y: 1732, width: 800, height: 600)),
-        straddlingWindow: WindowFacts(ownerPID: app, windowServerBounds: CGRect(x: 2900, y: 1732, width: 800, height: 600)),
-        otherJobWindow: WindowFacts(ownerPID: otherJobApp, windowServerBounds: CGRect(x: 3100, y: 1800, width: 400, height: 300)),
-        ownersWindow: WindowFacts(ownerPID: ownersApp, windowServerBounds: CGRect(x: 3100, y: 1800, width: 400, height: 300)),
-    ]
-    var starts: [pid_t: Int] = [peer: 1, app: 2, otherJobApp: 3, ownersApp: 4]
-
-    func isSandboxed(_ pid: pid_t) -> Bool { sandboxed.contains(pid) }
-    func isMember(_ pid: pid_t, of scope: String) -> Bool { members[scope]?.contains(pid) ?? false }
-    func directory(at path: String) -> DirectoryFacts? { directories[path] }
-    func virtualDisplayBounds() -> CGRect? { display }
-    func window(_ id: CGWindowID) -> WindowFacts? { windows[id] }
-    func processStart(_ pid: pid_t) -> Int? { starts[pid] }
-}
+private let user = Fixture.user
+private let scope = Fixture.scope
+private let otherScope = Fixture.otherScope
+private let peer = Fixture.peer
+private let app = Fixture.app
+private let otherJobApp = Fixture.otherJobApp
+private let ownersApp = Fixture.ownersApp
+private let appWindow = Fixture.appWindow
+private let otherJobWindow = Fixture.otherJobWindow
+private let ownersWindow = Fixture.ownersWindow
+private let straddlingWindow = Fixture.straddlingWindow
 
 private func policy(_ change: (inout FakeFacts) -> Void = { _ in }) -> ServicePolicy<FakeFacts> {
     var facts = FakeFacts()

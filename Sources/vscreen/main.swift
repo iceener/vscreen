@@ -1,4 +1,5 @@
 import Foundation
+import ServiceCore
 
 let vscreenVersion = "0.1.0"
 
@@ -34,7 +35,9 @@ struct Options {
     private var values: [String: String] = [:]
     private var flags: Set<String> = []
 
-    init(_ arguments: [String], valueOptions: Set<String>, flagOptions: Set<String>) throws {
+    init(_ arguments: [String], syntax: CommandSyntax) throws {
+        let valueOptions = syntax.values
+        let flagOptions = syntax.flags
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
@@ -69,42 +72,56 @@ struct Options {
     func has(_ flag: String) -> Bool { flags.contains(flag) }
 }
 
-func route(_ arguments: [String]) throws -> JSONObject {
+struct CommandResult {
+    var json: JSONObject
+    var payload: Payload?
+
+    init(_ json: JSONObject, payload: Payload? = nil) {
+        self.json = json
+        self.payload = payload
+    }
+}
+
+func route(_ arguments: [String], policy: Policy) throws -> CommandResult {
     let words = arguments.prefix(2).map { $0 }
     switch words.first {
     case nil, "help", "--help", "-h":
-        return ["version": vscreenVersion, "commands": commandList.map { ["usage": $0.usage, "summary": $0.summary] }]
+        return CommandResult(["version": vscreenVersion, "commands": commandList.map { ["usage": $0.usage, "summary": $0.summary] }])
     case "doctor":
-        _ = try Options(Array(arguments.dropFirst()), valueOptions: [], flagOptions: [])
-        return doctor()
+        _ = try Options(Array(arguments.dropFirst()), syntax: Syntax.doctor)
+        return CommandResult(doctor())
     case "permissions" where words.count > 1 && words[1] == "request":
-        _ = try Options(Array(arguments.dropFirst(2)), valueOptions: [], flagOptions: [])
-        return requestPermissions()
+        try policy.refuseInService("permissions request")
+        _ = try Options(Array(arguments.dropFirst(2)), syntax: Syntax.permissionsRequest)
+        return CommandResult(requestPermissions())
     case "display" where words.count > 1:
         let rest = Array(arguments.dropFirst(2))
         switch words[1] {
-        case "start": return try displayStart(rest)
+        case "start":
+            try policy.refuseInService("display start")
+            return CommandResult(try displayStart(rest))
         case "status":
-            _ = try Options(rest, valueOptions: [], flagOptions: [])
-            return displayStatus()
+            _ = try Options(rest, syntax: Syntax.displayStatus)
+            return CommandResult(displayStatus())
         case "stop":
-            _ = try Options(rest, valueOptions: [], flagOptions: [])
-            return try displayStop()
+            try policy.refuseInService("display stop")
+            _ = try Options(rest, syntax: Syntax.displayStop)
+            return CommandResult(try displayStop())
         default: break
         }
-    case "shot": return try shot(Array(arguments.dropFirst()))
-    case "record": return try record(Array(arguments.dropFirst()))
+    case "shot": return try shot(Array(arguments.dropFirst()), policy: policy)
+    case "record": return try record(Array(arguments.dropFirst()), policy: policy)
     case "window" where words.count > 1:
         let rest = Array(arguments.dropFirst(2))
         switch words[1] {
-        case "list": return try windowList(rest)
-        case "move": return try windowMove(rest)
+        case "list": return CommandResult(try windowList(rest, policy: policy))
+        case "move": return CommandResult(try windowMove(rest, policy: policy))
         default: break
         }
-    case "tree": return try tree(Array(arguments.dropFirst()))
-    case "click": return try click(Array(arguments.dropFirst()))
-    case "type": return try typeText(Array(arguments.dropFirst()))
-    case "key": return try key(Array(arguments.dropFirst()))
+    case "tree": return CommandResult(try tree(Array(arguments.dropFirst()), policy: policy))
+    case "click": return CommandResult(try click(Array(arguments.dropFirst()), policy: policy))
+    case "type": return CommandResult(try typeText(Array(arguments.dropFirst()), policy: policy))
+    case "key": return CommandResult(try key(Array(arguments.dropFirst()), policy: policy))
     default: break
     }
     throw CLIError("unknown_command", "unknown command: \(arguments.joined(separator: " ")); run `vscreen help`")
@@ -120,7 +137,7 @@ if !["help", "--help", "-h"].contains(arguments.first ?? "help") {
     runAsOwnResponsibleProcess(arguments, reexecuted: reexecuted)
 }
 do {
-    emitSuccess(try route(arguments))
+    emitSuccess(try route(arguments, policy: .direct).json)
 } catch let error as CLIError {
     emitFailure(error)
 } catch {

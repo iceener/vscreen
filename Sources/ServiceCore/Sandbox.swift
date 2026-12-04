@@ -3,17 +3,29 @@ import Darwin
 
 public struct ProcessIdentity: Equatable, Sendable {
     public let pid: pid_t
+    public let name: String
     public let startMicroseconds: Int
 
     public static func live(_ pid: pid_t) -> ProcessIdentity? {
+        read(pid, zombie: false)
+    }
+
+    public static func any(_ pid: pid_t) -> ProcessIdentity? {
+        read(pid, zombie: true)
+    }
+
+    private static func read(_ pid: pid_t, zombie: Bool) -> ProcessIdentity? {
         guard pid > 0 else { return nil }
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
               info.pbi_pid == UInt32(pid),
-              info.pbi_status != UInt32(SZOMB) else { return nil }
+              zombie || info.pbi_status != UInt32(SZOMB) else { return nil }
+        let name = withUnsafeBytes(of: info.pbi_comm) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
         let start = Int(info.pbi_start_tvsec) * 1_000_000 + Int(info.pbi_start_tvusec)
-        return ProcessIdentity(pid: pid, startMicroseconds: start)
+        return ProcessIdentity(pid: pid, name: name, startMicroseconds: start)
     }
 }
 

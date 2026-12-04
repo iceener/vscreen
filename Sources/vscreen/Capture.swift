@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import ScreenCaptureKit
+import ServiceCore
 import UniformTypeIdentifiers
 
 // `vscreen shot` and `vscreen record`: PNG or movie of one window on the virtual display, or of the
@@ -12,9 +13,6 @@ import UniformTypeIdentifiers
 // --allow-main and VSCREEN_ALLOW_MAIN=1.
 
 private let allowMainEnv = "VSCREEN_ALLOW_MAIN"
-private let captureFlagOptions: Set<String> = ["--allow-main"]
-private let shotValueOptions: Set<String> = ["--display", "--window", "--pid", "--title", "-o", "--scale"]
-private let recordValueOptions: Set<String> = ["--display", "--window", "--pid", "--title", "-o", "--duration", "--fps"]
 private let targetOptions = ["--window", "--pid", "--title", "--display"]
 
 /// What to capture, parsed and checked against the virtual display before any ScreenCaptureKit call.
@@ -31,7 +29,7 @@ private struct CaptureRequest: Sendable {
     /// Windows that matched --pid/--title (the largest is captured).
     let matchCount: Int?
 
-    init(_ options: Options) throws {
+    init(_ options: Options, policy: Policy) throws {
         // Main-screen capture is a manual, human-only unlock: both the flag and the environment.
         let flag = options.has("--allow-main")
         let env = ProcessInfo.processInfo.environment[allowMainEnv] == "1"
@@ -65,6 +63,7 @@ private struct CaptureRequest: Sendable {
                     throw refusal("window \(id) at \(describe(bounds)) is not inside the virtual display")
                 }
             }
+            try policy.window(id)
             target = .window(id)
             matchCount = nil
         case "--pid", "--title":
@@ -84,11 +83,12 @@ private struct CaptureRequest: Sendable {
             }
             let virtualBounds = virtualDisplayID.map { CGDisplayBounds($0) }
             let allowed = allowMain ? matches : matches.filter { window in
-                virtualBounds?.contains(window.bounds) ?? false
+                (virtualBounds?.contains(window.bounds) ?? false) && policy.shows(window.id)
             }
             guard let chosen = allowed.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else {
                 throw refusal("the matching window is not inside the virtual display (move it there with `vscreen window move`)")
             }
+            try policy.window(chosen.id)
             target = .window(chosen.id)
             matchCount = allowed.count
         default:
@@ -241,17 +241,17 @@ private func runBlocking<T>(_ body: @escaping @Sendable () async throws -> T) th
 
 // MARK: - shot
 
-func shot(_ arguments: [String]) throws -> JSONObject {
-    let options = try Options(arguments, valueOptions: shotValueOptions, flagOptions: captureFlagOptions)
-    let output = try outputURL(options)
+func shot(_ arguments: [String], policy: Policy) throws -> CommandResult {
+    let options = try Options(arguments, syntax: Syntax.shot)
+    let output = policy.inService ? nil : try outputURL(options)
     var scale: Double?
     if let raw = options.string("--scale") {
         guard raw == "1" || raw == "2" else { throw CLIError("bad_arguments", "--scale must be 1 or 2") }
         scale = Double(raw)
     }
     try preflightScreenRecording()
-    let request = try CaptureRequest(options)
-    return try runBlocking { [scale] in
+    let request = try CaptureRequest(options, policy: policy)
+    let captured: (json: JSONObject, png: Data?) = try runBlocking { [scale] in
         let target = try await resolve(request)
         let pointScale = scale ?? Double(target.filter.pointPixelScale)
         let size = pixelSize(target.filter, scale: pointScale)
@@ -265,18 +265,29 @@ func shot(_ arguments: [String]) throws -> JSONObject {
         } catch {
             throw CLIError("capture_failed", "SCScreenshotManager: \(error.localizedDescription)")
         }
+        var result: JSONObject = [
+            "pixels": ["width": image.width, "height": image.height],
+            "scale": pointScale,
+            "target": target.json,
+        ]
+        guard let output else {
+            let png = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(png as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+                throw CLIError("output_failed", "cannot encode the PNG")
+            }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw CLIError("output_failed", "cannot encode the PNG") }
+            return (result, png as Data)
+        }
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw CLIError("output_failed", "cannot write \(output.path)")
         }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw CLIError("output_failed", "cannot write \(output.path)") }
-        return [
-            "path": output.path,
-            "pixels": ["width": image.width, "height": image.height],
-            "scale": pointScale,
-            "target": target.json,
-        ]
+        result["path"] = output.path
+        return (result, nil)
     }
+    return CommandResult(captured.json, payload: captured.png.map { .data($0) })
 }
 
 // MARK: - record
@@ -297,6 +308,18 @@ private final class StopGate: @unchecked Sendable {
             source.resume()
             sources.append(source)
         }
+    }
+
+    func watch(peer socket: Int32) {
+        let source = DispatchSource.makeReadSource(fileDescriptor: socket, queue: .global())
+        source.setEventHandler { [weak self] in
+            var byte: UInt8 = 0
+            let count = read(socket, &byte, 1)
+            guard count >= 0 || (errno != EAGAIN && errno != EINTR) else { return }
+            source.cancel()
+            self?.stop("client")
+        }
+        source.resume()
     }
 
     func stop(_ why: String) {
@@ -368,18 +391,42 @@ private final class RecordingObserver: NSObject, SCRecordingOutputDelegate, SCSt
     }
 }
 
-func record(_ arguments: [String]) throws -> JSONObject {
-    let options = try Options(arguments, valueOptions: recordValueOptions, flagOptions: captureFlagOptions)
-    let output = try outputURL(options)
+func record(_ arguments: [String], policy: Policy) throws -> CommandResult {
+    let options = try Options(arguments, syntax: Syntax.record)
+    let requested = policy.inService ? nil : try outputURL(options)
     guard let rawDuration = options.string("--duration"), let duration = Double(rawDuration),
           duration > 0, duration <= 3600 else {
         throw CLIError("bad_arguments", "--duration SECONDS is required, greater than 0 and at most 3600")
     }
     let fps = try options.int("--fps", default: 30, range: 1...60)
     try preflightScreenRecording()
-    let request = try CaptureRequest(options)
+    let request = try CaptureRequest(options, policy: policy)
+    let output = try requested ?? serviceRecordingURL()
     let gate = StopGate()
-    return try runBlocking {
+    if let peer = policy.peerSocket { gate.watch(peer: peer) }
+    let json: JSONObject
+    do {
+        json = try recordMovie(request: request, output: output, gate: gate, duration: duration, fps: fps)
+    } catch {
+        if requested == nil { discard(.file(output.path)) }
+        throw error
+    }
+    guard requested == nil else { return CommandResult(json) }
+    var result = json
+    result["path"] = nil
+    return CommandResult(result, payload: .file(output.path))
+}
+
+private func serviceRecordingURL() throws -> URL {
+    var template = Array((NSTemporaryDirectory() + "vscreen-record-XXXXXX").utf8CString)
+    guard let folder = mkdtemp(&template) else {
+        throw CLIError("output_failed", "cannot make a temporary folder: \(String(cString: strerror(errno)))")
+    }
+    return URL(fileURLWithPath: String(cString: folder)).appendingPathComponent("record.mov")
+}
+
+private func recordMovie(request: CaptureRequest, output: URL, gate: StopGate, duration: Double, fps: Int) throws -> JSONObject {
+    try runBlocking {
         let target = try await resolve(request)
         let scale = Double(target.filter.pointPixelScale)
         let size = pixelSize(target.filter, scale: scale)

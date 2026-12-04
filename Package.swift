@@ -11,7 +11,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "vscreen",
-            dependencies: ["CPrivate"],
+            dependencies: ["CPrivate", "ServiceCore"],
             path: "Sources/vscreen"
         ),
         .executableTarget(

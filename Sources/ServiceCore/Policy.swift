@@ -115,33 +115,27 @@ private enum TargetRule: Sendable {
 
 private struct Grammar: Sendable {
     let name: ServiceCommandName
-    let values: Set<String>
-    let flags: Set<String>
+    let syntax: CommandSyntax
     let refused: Set<String>
     let target: TargetRule
+
+    var values: Set<String> { syntax.values.subtracting(refused) }
+    var flags: Set<String> { syntax.flags.subtracting(refused) }
 }
 
-private let elementValues: Set<String> = ["--pid", "--path", "--match", "--window"]
 private let captureRefused: Set<String> = ["--display", "--title", "-o", "--allow-main"]
 
-private let grammars: [[String]: Grammar] = [
-    ["doctor"]: Grammar(name: .doctor, values: [], flags: [], refused: [], target: .none),
-    ["display", "status"]: Grammar(name: .displayStatus, values: [], flags: [], refused: [], target: .none),
-    ["window", "list"]: Grammar(name: .windowList, values: ["--pid", "--app", "--bundle"], flags: ["--all-layers"],
-                                refused: ["--display"], target: .none),
-    ["tree"]: Grammar(name: .tree, values: ["--pid", "--window", "--depth", "--max-nodes"], flags: [], refused: [],
-                      target: .pidRequired),
-    ["click"]: Grammar(name: .click, values: elementValues.union(["--action"]), flags: [],
-                       refused: ["--post", "--allow-activation-risk"], target: .pidRequired),
-    ["type"]: Grammar(name: .type, values: elementValues.union(["--text", "--mode"]), flags: [], refused: [],
-                      target: .pidRequired),
-    ["key"]: Grammar(name: .key, values: elementValues.union(["--key", "--mods"]), flags: [], refused: [],
-                     target: .pidRequired),
-    ["shot"]: Grammar(name: .shot, values: ["--window", "--pid", "--scale"], flags: [], refused: captureRefused,
-                      target: .windowOrPid),
-    ["record"]: Grammar(name: .record, values: ["--window", "--pid", "--duration", "--fps"], flags: [],
-                        refused: captureRefused, target: .windowOrPid),
-]
+private let grammars: [[String]: Grammar] = Dictionary(uniqueKeysWithValues: [
+    Grammar(name: .doctor, syntax: Syntax.doctor, refused: [], target: .none),
+    Grammar(name: .displayStatus, syntax: Syntax.displayStatus, refused: [], target: .none),
+    Grammar(name: .windowList, syntax: Syntax.windowList, refused: ["--display"], target: .none),
+    Grammar(name: .tree, syntax: Syntax.tree, refused: [], target: .pidRequired),
+    Grammar(name: .click, syntax: Syntax.click, refused: ["--post", "--allow-activation-risk"], target: .pidRequired),
+    Grammar(name: .type, syntax: Syntax.typeText, refused: [], target: .pidRequired),
+    Grammar(name: .key, syntax: Syntax.key, refused: [], target: .pidRequired),
+    Grammar(name: .shot, syntax: Syntax.shot, refused: captureRefused, target: .windowOrPid),
+    Grammar(name: .record, syntax: Syntax.record, refused: captureRefused, target: .windowOrPid),
+].map { ($0.syntax.words, $0) })
 
 public enum CommandGate {
     public static func check(_ argv: [String]) throws(Refusal) -> GatedCommand {

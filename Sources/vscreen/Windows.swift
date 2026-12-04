@@ -3,6 +3,7 @@ import ApplicationServices
 import CPrivate
 import CoreGraphics
 import Foundation
+import ServiceCore
 
 // MARK: - Window list
 
@@ -104,8 +105,8 @@ func windowJSON(_ window: WindowInfo, virtualID: CGDirectDisplayID?) -> JSONObje
     return object
 }
 
-func windowList(_ arguments: [String]) throws -> JSONObject {
-    let options = try Options(arguments, valueOptions: ["--pid", "--app", "--bundle", "--display"], flagOptions: ["--all-layers"])
+func windowList(_ arguments: [String], policy: Policy) throws -> JSONObject {
+    let options = try Options(arguments, syntax: Syntax.windowList)
     let pid = try options.optionalInt("--pid", range: 1...Int(Int32.max))
     let display = try options.string("--display").map(resolveDisplay)
     let app = options.string("--app")?.lowercased()
@@ -117,6 +118,7 @@ func windowList(_ arguments: [String]) throws -> JSONObject {
             && (app == nil || window.app.lowercased() == app)
             && (bundle == nil || window.bundleId == bundle)
             && (display == nil || window.displayID == display)
+            && policy.lists(window.pid)
     }
     return [
         "windows": windows.map { windowJSON($0, virtualID: virtualID) },
@@ -145,10 +147,10 @@ func axWindowID(_ element: AXUIElement) -> CGWindowID? {
     return _AXUIElementGetWindow(element, &id) == .success && id != 0 ? id : nil
 }
 
-func axWindows(_ app: AXUIElement) -> [AXUIElement] {
+func axWindows(_ app: AXUIElement, policy: Policy) throws -> [AXUIElement] {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return [] }
-    return (value as? [AXUIElement]) ?? []
+    return try policy.elements((value as? [AXUIElement]) ?? [])
 }
 
 func axPoint(_ element: AXUIElement, _ attribute: String) -> CGPoint? {
@@ -181,8 +183,8 @@ enum WindowMatch: String {
 /// The AX window element for `window`: by `_AXUIElementGetWindow`, else by identical frame among
 /// the AX windows whose id is unknown. A window with a known, different id is never a candidate:
 /// another window of the same app with the same frame must not move instead.
-func axWindow(for window: WindowInfo) -> (element: AXUIElement, match: WindowMatch)? {
-    let candidates = axWindows(axApplication(window.pid)).map { (element: $0, id: axWindowID($0)) }
+func axWindow(for window: WindowInfo, policy: Policy) throws -> (element: AXUIElement, match: WindowMatch)? {
+    let candidates = try axWindows(axApplication(window.pid), policy: policy).map { (element: $0, id: axWindowID($0)) }
     if let candidate = candidates.first(where: { $0.id == window.id }) { return (candidate.element, .windowID) }
     let byFrame = candidates.filter { $0.id == nil && axFrame($0.element) == window.frame }
     return byFrame.count == 1 ? (byFrame[0].element, .frame) : nil
@@ -249,8 +251,9 @@ func leaveFullScreen(_ element: AXUIElement, id: Int) throws -> WindowInfo {
     throw CLIError("fullscreen_not_left", "window \(id) did not leave full screen within 10 s")
 }
 
-func windowMove(_ arguments: [String]) throws -> JSONObject {
-    let options = try Options(arguments, valueOptions: ["--window", "--to", "--x", "--y"], flagOptions: ["--fit", "--leave-fullscreen"])
+func windowMove(_ arguments: [String], policy: Policy) throws -> JSONObject {
+    try policy.refuseInService("window move")
+    let options = try Options(arguments, syntax: Syntax.windowMove)
     guard let id = try options.optionalInt("--window", range: 1...Int(UInt32.max)) else {
         throw CLIError("bad_arguments", "window move needs --window ID")
     }
@@ -261,7 +264,7 @@ func windowMove(_ arguments: [String]) throws -> JSONObject {
     let original = try findWindow(id)
     var window = original
     let before = focusSnapshot(pid: window.pid)
-    guard var (element, match) = axWindow(for: window) else {
+    guard var (element, match) = try axWindow(for: window, policy: policy) else {
         throw CLIError("ax_window_not_found",
                        "no AX window of pid \(window.pid) matches window \(id) (by id or frame); a window on another Space may be missing from AXWindows (onScreen: \(window.onScreen))")
     }
@@ -276,7 +279,7 @@ func windowMove(_ arguments: [String]) throws -> JSONObject {
     if options.has("--leave-fullscreen"), axBool(element, "AXFullScreen") == true {
         window = try leaveFullScreen(element, id: id)
         leftFullScreen = true
-        guard let found = axWindow(for: window) else {
+        guard let found = try axWindow(for: window, policy: policy) else {
             throw CLIError("ax_window_not_found", "window \(id) left full screen, but no AX window of pid \(window.pid) matches it")
         }
         (element, match) = found
