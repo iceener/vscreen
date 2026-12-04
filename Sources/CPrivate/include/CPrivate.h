@@ -55,4 +55,8 @@ pid_t responsibility_get_pid_responsible_for_pid(pid_t pid);
 // HIServices (private): the CGWindowID behind an AXWindow element.
 AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *windowID);
 
+int sandbox_check(pid_t pid, const char *_Nullable operation, int type, ...);
+int vscreen_sandbox_check_any(pid_t pid);
+int vscreen_sandbox_check_path(pid_t pid, const char *operation, const char *path);
+
 NS_ASSUME_NONNULL_END

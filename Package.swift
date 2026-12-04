@@ -18,5 +18,15 @@ let package = Package(
             name: "vscreen-fixture",
             path: "Sources/vscreen-fixture"
         ),
+        .target(
+            name: "ServiceCore",
+            dependencies: ["CPrivate"],
+            path: "Sources/ServiceCore"
+        ),
+        .testTarget(
+            name: "ServiceCoreTests",
+            dependencies: ["ServiceCore"],
+            path: "Tests/ServiceCoreTests"
+        ),
     ]
 )
