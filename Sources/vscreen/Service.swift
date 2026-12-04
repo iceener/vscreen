@@ -152,6 +152,7 @@ func runListen(_ arguments: [String]) -> Never {
         emitFailure(CLIError("internal", "\(error)"))
     }
     signal(SIGPIPE, SIG_IGN)
+    try? FileManager.default.createDirectory(at: Paths.support, withIntermediateDirectories: true)
     let listener = makeServiceListener(path: path)
     do {
         try listener.start()

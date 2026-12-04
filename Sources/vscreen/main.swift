@@ -128,6 +128,9 @@ func route(_ arguments: [String], policy: Policy) throws -> CommandResult {
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+if let socket = clientSocket(for: arguments) {
+    runClient(arguments, socket: socket)
+}
 if arguments.first == daemonCommand {
     runDisplayDaemon(Array(arguments.dropFirst()))
 }
