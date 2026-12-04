@@ -4,7 +4,7 @@ vscreen service-check: live refusal cases of service mode. Only the owner runs i
 It opens:
   - the virtual display (`vscreen display start`), if it is not running; it stops it at the end only if this run started it;
   - three vscreen-fixture windows on the virtual display: job A (in sandbox A), job B (in sandbox B), and one outside any sandbox;
-  - one small fixture window of job A near the bottom-right corner of the main display (--main-window 1); it stays transparent unless another window covers it;
+  - only with VSCREEN_CHECK_MAIN_WINDOW=1: one small fixture window of job A near the bottom-right corner of the main display (--main-window 1); it stays transparent unless another window covers it. Without it no window opens on the main display, and the main-display cases are skipped;
   - captures (shot, record) only of the job A window on the virtual display, written into the work folder.
 It needs the installed vscreen with service mode ($HOME/.local/bin/vscreen, or VSCREEN=PATH) and its Accessibility and Screen Recording grants.
 Work folder: a new folder /private/tmp/vscreen-service-check-XXXXXX (sandbox profiles, job folders, events, captures), removed at the end.
@@ -13,6 +13,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VS="${VSCREEN:-$HOME/.local/bin/vscreen}"
+MAIN_WINDOW="${VSCREEN_CHECK_MAIN_WINDOW:-0}"
+MAIN_WINDOW_ARGS=()
+if [ "$MAIN_WINDOW" = 1 ]; then MAIN_WINDOW_ARGS=(--main-window 1); fi
 cd "$ROOT"
 swift build --product vscreen-fixture >&2
 FIXTURE="$(swift build --show-bin-path)/vscreen-fixture"
@@ -109,7 +112,7 @@ SOCKET="$(echo "$STATUS" | field service.socket)"
 }
 echo "service: $SOCKET"
 
-start_fixture "$WORK/a.events" /usr/bin/sandbox-exec -f "$PROFILE_A" "$FIXTURE" --display "$DISPLAY_ID" --title job-a --main-window 1 --exit-after 300
+start_fixture "$WORK/a.events" /usr/bin/sandbox-exec -f "$PROFILE_A" "$FIXTURE" --display "$DISPLAY_ID" --title job-a ${MAIN_WINDOW_ARGS[@]+"${MAIN_WINDOW_ARGS[@]}"} --exit-after 300
 start_fixture "$WORK/b.events" /usr/bin/sandbox-exec -f "$PROFILE_B" "$FIXTURE" --display "$DISPLAY_ID" --title job-b --x 700 --exit-after 300
 start_fixture "$WORK/o.events" "$FIXTURE" --display "$DISPLAY_ID" --title owner --y 520 --exit-after 300
 READY_A="$(ready "$WORK/a.events")"
@@ -117,12 +120,13 @@ READY_B="$(ready "$WORK/b.events")"
 READY_O="$(ready "$WORK/o.events")"
 A_PID="$(echo "$READY_A" | field pid)"
 A_WIN="$(echo "$READY_A" | field windowNumber)"
-A_MAIN_WIN="$(echo "$READY_A" | field mainWindowNumber)"
+A_MAIN_WIN=""
+if [ "$MAIN_WINDOW" = 1 ]; then A_MAIN_WIN="$(echo "$READY_A" | field mainWindowNumber)"; fi
 B_PID="$(echo "$READY_B" | field pid)"
 B_WIN="$(echo "$READY_B" | field windowNumber)"
 O_PID="$(echo "$READY_O" | field pid)"
 O_WIN="$(echo "$READY_O" | field windowNumber)"
-echo "job A pid $A_PID window $A_WIN main-display window $A_MAIN_WIN; job B pid $B_PID window $B_WIN; owner pid $O_PID window $O_WIN"
+echo "job A pid $A_PID window $A_WIN main-display window ${A_MAIN_WIN:-none}; job B pid $B_PID window $B_WIN; owner pid $O_PID window $O_WIN"
 MID="$(front)"
 
 DOCTOR="$(as_a doctor)"
@@ -142,7 +146,9 @@ truth "window list holds only job A's windows ($COUNT listed)" test "$OTHERS" = 
 TREE="$(as_a tree --pid "$A_PID")"
 check "tree of job A" ok "$TREE"
 truth "tree holds the job A window on the virtual display" grep -q "\"w$A_WIN\"" <<< "$TREE"
-truth "tree skips the job A window on the main display" test -z "$(grep "\"w$A_MAIN_WIN\"" <<< "$TREE" || true)"
+if [ "$MAIN_WINDOW" = 1 ]; then
+  truth "tree skips the job A window on the main display" test -z "$(grep "\"w$A_MAIN_WIN\"" <<< "$TREE" || true)"
+fi
 check "click in job A" ok "$(as_a click --pid "$A_PID" --match id=fixture.button)"
 truth "the fixture saw the click" grep -q '"event":"click"' "$WORK/a.events"
 check "type in job A" ok "$(as_a type --pid "$A_PID" --match id=fixture.text --text service)"
@@ -161,16 +167,20 @@ check "tree of the fixture outside any sandbox" not_owned "$(as_a tree --pid "$O
 check "shot of the window outside any sandbox" not_owned "$(as_a shot --window "$O_WIN" -o "$JOB_A/o.png")"
 check "window list of the owner's fixture" not_owned "$(as_a window list --pid "$O_PID")"
 check "tree of a pid that does not exist" not_owned "$(as_a tree --pid 99999999)"
-check "shot of the job A window on the main display" outside_virtual_display "$(as_a shot --window "$A_MAIN_WIN" -o "$JOB_A/main.png")"
-check "tree of the job A window on the main display" outside_virtual_display "$(as_a tree --pid "$A_PID" --window "$A_MAIN_WIN")"
-truth "no file for the main display window" test ! -e "$JOB_A/main.png"
+if [ "$MAIN_WINDOW" = 1 ]; then
+  check "shot of the job A window on the main display" outside_virtual_display "$(as_a shot --window "$A_MAIN_WIN" -o "$JOB_A/main.png")"
+  check "tree of the job A window on the main display" outside_virtual_display "$(as_a tree --pid "$A_PID" --window "$A_MAIN_WIN")"
+  truth "no file for the main display window" test ! -e "$JOB_A/main.png"
+else
+  echo "skip  the cases of a job window on the main display (VSCREEN_CHECK_MAIN_WINDOW=1 runs them)"
+fi
 
 check "shot --display virtual" not_allowed_in_service "$(as_a shot --display virtual -o "$JOB_A/display.png")"
 check "shot --allow-main" not_allowed_in_service "$(VSCREEN_ALLOW_MAIN=1 as_a shot --window "$A_WIN" --allow-main -o "$JOB_A/m.png")"
 check "display stop" not_allowed_in_service "$(as_a display stop)"
 truth "the display still runs" test "$("$VS" display status | field running)" = "true"
 check "click --post" not_allowed_in_service "$(as_a click --pid "$A_PID" --match id=fixture.button --post --allow-activation-risk)"
-check "window move" not_allowed_in_service "$(as_a window move --window "$A_MAIN_WIN" --to virtual)"
+check "window move" not_allowed_in_service "$(as_a window move --window "${A_MAIN_WIN:-$A_WIN}" --to virtual)"
 check "permissions request" not_allowed_in_service "$(as_a permissions request)"
 
 check "scope /dev" scope_refused "$(as_job /dev "$PROFILE_A" doctor)"
